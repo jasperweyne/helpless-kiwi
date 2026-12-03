@@ -3,7 +3,10 @@
 namespace Tests\Functional\Controller\Admin;
 
 use App\Entity\Activity\Activity;
+use App\Entity\Activity\PriceOption;
 use App\Entity\Activity\Registration;
+use App\Entity\Activity\WaitlistSpot;
+use App\Entity\Security\LocalAccount;
 use App\Tests\AuthWebTestCase;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -149,84 +152,6 @@ class RegistrationControllerTest extends AuthWebTestCase
         self::assertNotNull($registration->getDeleteDate());
     }
 
-    public function testReserveNewActionGet(): void
-    {
-        // Arrange
-        $activity = $this->em->getRepository(Activity::class)->findAll()[0];
-        $id = $activity->getId();
-
-        // Act
-        $this->client->request('GET', $this->controller."/reserve/new/{$id}");
-
-        // Assert
-        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
-    }
-
-    /**
-     * @depends testReserveNewActionGet
-     */
-    public function testReserveNewActionPost(): void
-    {
-        // Arrange
-        $activity = $this->em->getRepository(Activity::class)->findAll()[0];
-        $originalCount = $activity->getRegistrations()->count();
-        $id = $activity->getId();
-
-        // Act
-        $this->client->request('GET', $this->controller."/reserve/new/{$id}");
-        $this->client->submitForm('Toevoegen');
-
-        // Assert
-        $activity = $this->em->getRepository(Activity::class)->find($id);
-        self::assertNotNull($activity);
-        $newCount = $activity->getRegistrations()->count();
-        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
-        self::assertEquals(1, $newCount - $originalCount, "Registration count of activity didn't correctly change after POST request.");
-        self::assertSelectorTextContains('.container', 'op de reservelijst');
-    }
-
-    public function testReserveMoveUpAction(): void
-    {
-        // Arrange
-        /** @var Activity $activity */
-        $activity = $this->em->getRepository(Activity::class)->findOneBy(['description' => 'multiple-registrations']);
-        $reserves = $activity->getReserveRegistrations();
-        self::assertNotNull($reserves[1]);
-        $secondReserveId = $reserves[1]->getId();
-
-        // Act
-        $this->client->request('GET', $this->controller."/reserve/move/{$secondReserveId}/up");
-        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
-
-        // Assert
-        $updatedReserves = $activity->getReserveRegistrations();
-        self::assertNotNull($updatedReserves[0]);
-        $updatedFirstReserveId = $updatedReserves[0]->getId();
-        self::assertEquals($updatedFirstReserveId, $secondReserveId);
-        self::assertSelectorTextContains('.container', 'naar boven verplaatst!');
-    }
-
-    public function testReserveMoveDownAction(): void
-    {
-        // Arrange
-        /** @var Activity $activity */
-        $activity = $this->em->getRepository(Activity::class)->findOneBy(['description' => 'multiple-registrations']);
-        $reserves = $activity->getReserveRegistrations();
-        self::assertNotNull($reserves[0]);
-        $firstReserveId = $reserves[0]->getId();
-
-        // Act
-        $this->client->request('GET', $this->controller."/reserve/move/{$firstReserveId}/down");
-        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
-
-        // Assert
-        $updatedReserves = $activity->getReserveRegistrations();
-        self::assertNotNull($updatedReserves[1]);
-        $updatedRegistrationId = $updatedReserves[1]->getId();
-        self::assertEquals($updatedRegistrationId, $firstReserveId);
-        self::assertSelectorTextContains('.container', 'naar beneden verplaatst!');
-    }
-
     /**
      * @dataProvider noAccessProvider
      */
@@ -239,13 +164,7 @@ class RegistrationControllerTest extends AuthWebTestCase
         /** @var Registration $registration */
         $registration = $activity->getRegistrations()[0];
         $id = $registration->getId();
-
-        $reserve = $activity->getReserveRegistrations()[0];
-        self::assertNotNull($reserve);
-        $reserveId = $reserve->getId();
-
         $url = str_replace('id', strval($id), $url);
-        $url = str_replace('rid', strval($reserveId), $url);
 
         // act
         $this->logout();
@@ -267,7 +186,6 @@ class RegistrationControllerTest extends AuthWebTestCase
         $id = $registration->getId();
 
         $url = str_replace('id', strval($id), $url);
-        $url = str_replace('rid', strval($id), $url);
 
         // act
         $this->logout();
@@ -278,6 +196,126 @@ class RegistrationControllerTest extends AuthWebTestCase
         self::assertEquals(403, $this->client->getResponse()->getStatusCode());
     }
 
+    public function testWaitlistAddActionGet(): void
+    {
+        // Arrange
+        $activity = $this->em->getRepository(Activity::class)->findOneBy(['name' => 'activity_1']);
+        self::assertNotNull($activity);
+        $id = $activity->getId();
+
+        // Act
+        $this->client->request('GET', $this->controller."/waitlist/new/{$id}");
+
+        // Assert
+        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
+        self::assertPageTitleContains('Nieuwe aanmelding wachtlijst voor');
+        self::assertSelectorExists('#waitlist_spot_person');
+        self::assertSelectorExists('#waitlist_spot_option');
+        self::assertSelectorCount($activity->getOptions()->count(), '#waitlist_spot_option option');
+    }
+
+    public function testWaitlistAddActionPost(): void
+    {
+        // Arrange
+        $activity = $this->em->getRepository(Activity::class)->findOneBy(['name' => 'activity_1']);
+        $person = $this->em->getRepository(LocalAccount::class)->findOneBy(['email' => 'reserve1@kiwi.nl']);
+        $option = $this->em->getRepository(PriceOption::class)->findOneBy(['name' => 'reg_test']);
+        self::assertNotNull($activity);
+        self::assertNotNull($person);
+        self::assertNotNull($option);
+        $id = $activity->getId();
+
+        // Act
+        $this->client->request('GET', $this->controller."/waitlist/new/{$id}");
+        $this->client->submitForm('Toevoegen', [
+            'waitlist_spot[person]' => $person->getId(),
+            'waitlist_spot[option]' => $option->getId(),
+        ]);
+
+        // Assert
+        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
+        self::assertSelectorTextContains('.container', 'Aangemeld op de wachtlijst!');
+        $spot = $this->em->getRepository(WaitlistSpot::class)->findOneBy(['person' => $person, 'option' => $option]);
+        self::assertNotNull($spot);
+    }
+
+    public function testWaitlistAddActionNoAccess(): void
+    {
+        // Arrange
+        $activity = $this->em->getRepository(Activity::class)->findOneBy(['name' => 'activity_1']);
+        self::assertNotNull($activity);
+        $id = $activity->getId();
+
+        // Act
+        $this->logout();
+        $this->login([]);
+        $this->client->request('GET', $this->controller."/waitlist/new/{$id}");
+
+        // Assert
+        self::assertEquals(403, $this->client->getResponse()->getStatusCode());
+    }
+
+    public function testWaitlistRemoveActionGet(): void
+    {
+        // Arrange
+        $spot = $this->createWaitlistSpot();
+
+        // Act
+        $this->client->request('GET', $this->controller."/waitlist/remove/{$spot->id}");
+
+        // Assert
+        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
+        self::assertSelectorExists('form');
+    }
+
+    /**
+     * @depends testWaitlistRemoveActionGet
+     */
+    public function testWaitlistRemoveActionPost(): void
+    {
+        // Arrange
+        $spot = $this->createWaitlistSpot();
+        $id = $spot->id;
+
+        // Act
+        $this->client->request('GET', $this->controller."/waitlist/remove/{$id}");
+        $this->client->submitForm('Ja, meld af');
+
+        // Assert
+        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
+        self::assertSelectorTextContains('.container', 'Afgemeld van de wachtlijst!');
+        $this->em->clear();
+        self::assertNull($this->em->getRepository(WaitlistSpot::class)->find($id));
+    }
+
+    public function testWaitlistRemoveActionNoAccess(): void
+    {
+        // Arrange
+        $spot = $this->createWaitlistSpot();
+
+        // Act
+        $this->logout();
+        $this->login([]);
+        $this->client->request('GET', $this->controller."/waitlist/remove/{$spot->id}");
+
+        // Assert
+        self::assertEquals(403, $this->client->getResponse()->getStatusCode());
+    }
+
+    private function createWaitlistSpot(): WaitlistSpot
+    {
+        $person = $this->em->getRepository(LocalAccount::class)->findOneBy(['email' => 'reserve1@kiwi.nl']);
+        $option = $this->em->getRepository(PriceOption::class)->findOneBy(['name' => 'reg_test']);
+        self::assertNotNull($person);
+        self::assertNotNull($option);
+
+        $spot = new WaitlistSpot($person, $option);
+        $this->em->persist($spot);
+        $this->em->flush();
+
+        return $spot;
+    }
+
     /**
      * @return iterable<array{string}>
      */
@@ -286,9 +324,6 @@ class RegistrationControllerTest extends AuthWebTestCase
         return [
             [$this->controller.'/edit/id'],
             [$this->controller.'/delete/id'],
-            [$this->controller.'/reserve/new/id'],
-            [$this->controller.'/reserve/move/rid/up'],
-            [$this->controller.'/reserve/move/rid/down'],
         ];
     }
 }

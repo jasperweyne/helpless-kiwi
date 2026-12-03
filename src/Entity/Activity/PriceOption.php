@@ -56,9 +56,15 @@ class PriceOption
     #[GQL\Description('The list of registrations for this price option.')]
     private Collection $registrations;
 
+    /** @var Collection<int, WaitlistSpot> */
+    #[ORM\OneToMany(mappedBy: 'option', targetEntity: WaitlistSpot::class)]
+    #[ORM\OrderBy(['timestamp' => 'ASC'])]
+    private Collection $waitlist;
+
     public function __construct()
     {
         $this->registrations = new ArrayCollection();
+        $this->waitlist = new ArrayCollection();
     }
 
     public function getId(): ?string
@@ -185,10 +191,30 @@ class PriceOption
         return $this;
     }
 
+    /**
+     * @return Collection<int, WaitlistSpot>
+     */
+    public function getWaitlist(): Collection
+    {
+        return $this->waitlist;
+    }
+
+    /**
+     * Returns whether new registrations for this option should be placed in its
+     * waitlist, as the activity is at capacity or others are already waiting.
+     */
+    public function atCapacity(): bool
+    {
+        $activity = $this->getActivity();
+
+        return null !== $activity && $activity->hasCapacity() && ($activity->atCapacity() || !$this->waitlist->isEmpty());
+    }
+
     public function __clone()
     {
         $this->id = null;
         $this->activity = null;
         $this->registrations = new ArrayCollection();
+        $this->waitlist = new ArrayCollection();
     }
 }

@@ -21,7 +21,6 @@ class LocalAccountTest extends KernelTestCase
 {
     protected LocalAccount $localAccount;
 
-    /** {@inheritdoc} */
     protected function setUp(): void
     {
         parent::setUp();
@@ -29,7 +28,6 @@ class LocalAccountTest extends KernelTestCase
         $this->localAccount = new LocalAccount();
     }
 
-    /** {@inheritdoc} */
     protected function tearDown(): void
     {
         parent::tearDown();
@@ -510,5 +508,16 @@ class LocalAccountTest extends KernelTestCase
 
         $expectedroles = ['ROLE_USER', 'ROLE_AUTHOR'];
         self::assertSame([$group], $this->localAccount->getActiveGroups());
+    }
+
+    public function testGetWaitlist(): void
+    {
+        self::assertEmpty($this->localAccount->getWaitlist());
+
+        $expected = new ArrayCollection();
+        $property = (new \ReflectionClass(LocalAccount::class))
+            ->getProperty('waitlist');
+        $property->setValue($this->localAccount, $expected);
+        self::assertSame($expected, $this->localAccount->getWaitlist());
     }
 }

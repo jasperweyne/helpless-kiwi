@@ -1,0 +1,13 @@
+{# Engage with an option: register, take over an offered ticket or join its waitlist #}
+{% set open = date() < activity.deadline and not option.data.atCapacity() %}
+{% set transferable = date() >= activity.deadline and option.data.registrations|filter(r => r.transferable and not r.deleted)|length > 0 %}
+{{ form_start(option.engage) }}
+{{ form_widget(option.engage) }}
+{% if open %}
+    <button class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block" type="submit">Aanmelden</button>
+{% elseif transferable %}
+    <button class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block" type="submit">Ticket overnemen</button>
+{% else %}
+    <button class="rounded-sm px-4 py-3 text-white bg-orange-500 inline-block" type="submit">Aanmelden wachtlijst</button>
+{% endif %}
+{{ form_end(option.engage) }}

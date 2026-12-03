@@ -28,10 +28,10 @@ class RegistrationSubscriber implements EventSubscriberInterface
         // return the subscribed events, their methods and priorities
         return [
             RegistrationAddedEvent::class => [
-                ['persistRegistrationAdded', 0],
+                ['persistRegistrationAdded', 5],
             ],
             RegistrationRemovedEvent::class => [
-                ['persistRegistrationRemoved', 0],
+                ['persistRegistrationRemoved', -5],
             ],
         ];
     }
@@ -49,9 +49,10 @@ class RegistrationSubscriber implements EventSubscriberInterface
         if ($registrant->getName() !== $this->getUser()->getName()) {
             $name = ' van '.$registrant->getName();
         }
-        $location = $registration->isReserve() ? ' op de reservelijst!' : ' gelukt!';
 
-        $this->getFlashbag()->add('success', 'Aanmelding'.$name.$location);
+        if (!$event->generated) {
+            $this->getFlashbag()->add('success', 'Aanmelding'.$name.' gelukt!');
+        }
     }
 
     public function persistRegistrationRemoved(RegistrationRemovedEvent $event): void
@@ -72,7 +73,10 @@ class RegistrationSubscriber implements EventSubscriberInterface
         if ($registrant->getName() !== $this->getUser()->getName()) {
             $name = ' van '.$registrant->getName();
         }
-        $this->getFlashbag()->add('success', 'Afmelding'.$name.' gelukt!');
+
+        if (!$event->generated) {
+            $this->getFlashbag()->add('success', 'Afmelding'.$name.' gelukt!');
+        }
     }
 
     private function getFlashbag(): FlashBagInterface

@@ -3,9 +3,9 @@
 namespace Tests\Unit\Repository;
 
 use App\Entity\Activity\Activity;
+use App\Entity\Activity\PriceOption;
 use App\Entity\Activity\Registration;
 use App\Repository\RegistrationRepository;
-use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Persistence\ManagerRegistry;
 use Doctrine\Persistence\ObjectManager;
 use Hautelook\AliceBundle\PhpUnit\RecreateDatabaseTrait;
@@ -45,79 +45,57 @@ class RegistrationRepositoryTest extends KernelTestCase
         unset($this->registry);
     }
 
-    public function testMINORDER(): void
-    {
-        /* @todo This test is incomplete. */
-        self::markTestIncomplete();
-    }
-
-    public function testMAXORDER(): void
-    {
-        /* @todo This test is incomplete. */
-        self::markTestIncomplete();
-    }
-
-    public function testFindPrependPosition(): void
-    {
-        /** @var Activity $activity */
-        $activity = $this->em->getRepository(Activity::class)->findAll()[0];
-
-        // get list of stringified reserve positions
-        $registrations = $activity->getRegistrations()->filter(function (Registration $registration) {
-            return $registration->isReserve();
-        })->map(function (Registration $registration) {
-            return strval($registration->getReservePosition());
-        })->toArray();
-
-        $prepend = strval($this->em->getRepository(Registration::class)->findPrependPosition($activity));
-        $registrations[] = $prepend;
-
-        // sort positions
-        sort($registrations);
-        $registrations = new ArrayCollection($registrations);
-
-        // check that prepend position is first when list is ordered
-        self::assertSame($prepend, $registrations->first());
-    }
-
-    public function testFindAppendPosition(): void
-    {
-        /** @var Activity $activity */
-        $activity = $this->em->getRepository(Activity::class)->findAll()[0];
-
-        // get list of stringified reserve positions
-        $registrations = $activity->getRegistrations()->filter(function (Registration $registration) {
-            return $registration->isReserve();
-        })->map(function (Registration $registration) {
-            return strval($registration->getReservePosition());
-        })->toArray();
-
-        $append = strval($this->em->getRepository(Registration::class)->findAppendPosition($activity));
-        $registrations[] = $append;
-
-        // sort positions
-        sort($registrations);
-        $registrations = new ArrayCollection($registrations);
-
-        // check that prepend position is first when list is ordered
-        self::assertSame($append, $registrations->last());
-    }
-
-    public function testFindBefore(): void
-    {
-        /* @todo This test is incomplete. */
-        self::markTestIncomplete();
-    }
-
-    public function testFindAfter(): void
-    {
-        /* @todo This test is incomplete. */
-        self::markTestIncomplete();
-    }
-
     public function testFindDeregistrations(): void
     {
         /* @todo This test is incomplete. */
         self::markTestIncomplete();
+    }
+
+    public function testFindAvailableTicketsNone(): void
+    {
+        $option = $this->em->getRepository(Registration::class)->findOneBy([])?->getOption();
+        self::assertNotNull($option);
+
+        self::assertSame([], $this->registrationRepository->findAvailableTickets($option));
+    }
+
+    public function testFindAvailableTickets(): void
+    {
+        $activity = $this->em->getRepository(Activity::class)->findOneBy(['name' => 'Activity_3']);
+        self::assertNotNull($activity);
+        $registrations = $this->em->getRepository(Registration::class)->findBy(['activity' => $activity]);
+        self::assertCount(2, $registrations);
+        [$older, $newer] = $registrations;
+        $option = $older->getOption();
+        self::assertNotNull($option);
+        self::assertSame($option, $newer->getOption());
+
+        // Mark both registrations as transferable, the oldest offer should come first
+        $property = (new \ReflectionClass(Registration::class))->getProperty('transferableSince');
+        $property->setValue($newer, new \DateTime('-1 hour'));
+        $property->setValue($older, new \DateTime('-2 hours'));
+
+        // A deleted registration should never be offered
+        $deleted = (new Registration())
+            ->setActivity($activity)
+            ->setOption($option)
+            ->setTransferable(true)
+            ->setDeleteDate(new \DateTime());
+        $this->em->persist($deleted);
+
+        // A registration for another option should never be offered
+        $otherOption = (new PriceOption())->setName('other')->setPrice(0)->setDetails([])->setConfirmationMsg('');
+        $activity->addOption($otherOption);
+        $other = (new Registration())
+            ->setActivity($activity)
+            ->setOption($otherOption)
+            ->setTransferable(true);
+        $this->em->persist($otherOption);
+        $this->em->persist($other);
+        $this->em->flush();
+
+        $result = $this->registrationRepository->findAvailableTickets($option);
+
+        self::assertSame([$older, $newer], $result);
     }
 }

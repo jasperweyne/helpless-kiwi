@@ -5,14 +5,22 @@ namespace App\Controller\Activity;
 use App\Entity\Activity\Activity;
 use App\Entity\Activity\PriceOption;
 use App\Entity\Activity\Registration;
+use App\Entity\Activity\WaitlistSpot;
 use App\Entity\Security\LocalAccount;
 use App\Event\RegistrationAddedEvent;
+use App\Event\RegistrationOfferedEvent;
 use App\Event\RegistrationRemovedEvent;
 use App\Template\Attribute\MenuItem;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\Form\CallbackTransformer;
+use Symfony\Component\Form\Event\SubmitEvent;
+use Symfony\Component\Form\Exception\TransformationFailedException;
 use Symfony\Component\Form\Extension\Core\Type\HiddenType;
+use Symfony\Component\Form\FormError;
+use Symfony\Component\Form\FormEvents;
 use Symfony\Component\Form\FormInterface;
+use Symfony\Component\Form\FormView;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Annotation\Route;
@@ -51,169 +59,209 @@ class ActivityController extends AbstractController
         ]);
     }
 
-    /**
-     * Displays a form to edit an existing activity entity.
-     */
-    #[Route('/activity/{activity}/unregister', name: 'unregister', methods: ['POST'])]
-    public function unregisterAction(
-        Request $request,
-        Activity $activity,
-    ): Response {
-        $form = $this->createUnregisterForm($activity);
-        $form->handleRequest($request);
+    private function disengage(
+        PriceOption $priceOption,
+        LocalAccount $user,
+    ): void {
+        $activity = $priceOption->getActivity();
+        assert(null !== $activity);
+        if ($activity->getStart() < new \DateTime('now')) {
+            $this->addFlash('error', 'Activiteit is al begonnen');
 
-        if ($form->isSubmitted() && $form->isValid()) {
-            /** @var array{registration_single: string} $data */
-            $data = $form->getData();
-            $registration = $this->em->getRepository(Registration::class)->find($data['registration_single']);
-
-            if (null !== $registration) {
-                $event = new RegistrationRemovedEvent($registration);
-                $this->events->dispatch($event);
-            } else {
-                $this->addFlash('error', 'Probleem tijdens afmelden');
-            }
+            return;
         }
 
-        return $this->redirectToRoute(
-            'activity_show',
-            ['activity' => $activity->getId()]
-        );
-    }
+        /** @var ?Registration $registration */
+        $registration = $this->em->getRepository(Registration::class)->findOneBy([
+            'activity' => $activity,
+            'person' => $user,
+            'deletedate' => null,
+        ]);
 
-    /**
-     * Displays a form to register to an activity.
-     */
-    #[Route('/activity/{activity}/register', name: 'register', methods: ['POST'])]
-    public function registerAction(
-        Request $request,
-        Activity $activity,
-    ): Response {
-        $form = $this->createRegisterForm($activity);
+        if (null !== $registration) {
+            if ($activity->getDeadline() > new \DateTime('now')) {
+                $this->events->dispatch(new RegistrationRemovedEvent($registration));
 
-        $form->handleRequest($request);
-        if ($form->isSubmitted() && $form->isValid()) {
-            /** @var array{single_option: string} $data */
-            $data = $form->getData();
-            $option = $this->em->getRepository(PriceOption::class)->find($data['single_option']);
-            if (null === $option) {
-                $this->addFlash('error', 'Probleem met aanmelding.');
-
-                return $this->redirectToRoute(
-                    'activity_show',
-                    ['activity' => $activity->getId()]
-                );
+                return;
             }
 
-            $user = $this->getUser();
-            assert($user instanceof LocalAccount);
+            // After the deadline the registration is binding, but its ticket can be offered to others
+            if (!$registration->isTransferable()) {
+                $registration->setTransferable(true);
+                $this->em->flush();
+                $this->events->dispatch(new RegistrationOfferedEvent($registration));
+            }
 
-            // currently only a single registration per person is allowed, this check enforces that
-            $registrations = $this->em->getRepository(Registration::class)->count([
-                'activity' => $activity,
-                'person' => $user,
-                'deletedate' => null,
-            ]);
-            if ($registrations > 0) {
-                $this->addFlash('error', 'Je bent al aangemeld voor deze prijsoptie.');
+            return;
+        }
 
-                return $this->redirectToRoute(
-                    'activity_show',
-                    ['activity' => $activity->getId()]
-                );
+        $spot = $this->em->getRepository(WaitlistSpot::class)->findOneBy([
+            'option' => $priceOption,
+            'person' => $user,
+        ]);
+        if (null !== $spot) {
+            $this->em->remove($spot);
+            $this->em->flush();
+        }
+    }
+
+    private function engage(
+        PriceOption $priceOption,
+        LocalAccount $user,
+    ): void {
+        $activity = $priceOption->getActivity();
+        assert(null !== $activity);
+        if ($activity->getStart() < new \DateTime('now')) {
+            $this->addFlash('error', 'Activiteit is al begonnen');
+
+            return;
+        }
+
+        /** @var ?Registration $registration */
+        $registration = $this->em->getRepository(Registration::class)->findOneBy([
+            'activity' => $activity,
+            'person' => $user,
+            'deletedate' => null,
+        ]);
+
+        // Already registered, so withdraw the offer to transfer the ticket
+        if (null !== $registration) {
+            $registration->setTransferable(false);
+            $this->em->flush();
+
+            return;
+        }
+
+        // Before the deadline, register if the option isn't full. After the deadline, take over an offered ticket
+        $beforeDeadline = $activity->getDeadline() > new \DateTime('now');
+        $ticket = $beforeDeadline ? null : $this->em->getRepository(Registration::class)->findAvailableTickets($priceOption)[0] ?? null;
+        if ($beforeDeadline ? !$priceOption->atCapacity() : null !== $ticket) {
+            if (null !== $ticket) {
+                $this->events->dispatch(new RegistrationRemovedEvent($ticket, true));
             }
 
             $registration = new Registration();
             $registration
                 ->setActivity($activity)
-                ->setOption($option)
-                ->setPerson($user)
-                ->setReservePosition($activity->atCapacity() ? $this->em->getRepository(Registration::class)->findAppendPosition($activity) : null)
-            ;
+                ->setOption($priceOption)
+                ->setPerson($user);
 
-            $event = new RegistrationAddedEvent($registration);
-            $this->events->dispatch($event);
+            $this->events->dispatch(new RegistrationAddedEvent($registration));
+
+            return;
         }
 
-        return $this->redirectToRoute(
-            'activity_show',
-            ['activity' => $activity->getId()]
-        );
+        // Otherwise, wait for a place or ticket for this option
+        $spot = $this->em->getRepository(WaitlistSpot::class)->findOneBy([
+            'option' => $priceOption,
+            'person' => $user,
+        ]);
+        if (null === $spot) {
+            $this->em->persist(new WaitlistSpot($user, $priceOption));
+            $this->em->flush();
+        }
     }
 
     /**
      * Finds and displays a activity entity.
      */
-    #[Route('/activity/{activity}', name: 'show', methods: ['GET'])]
-    public function showAction(Activity $activity): Response
+    #[Route('/activity/{activity}', name: 'show', methods: ['GET', 'POST'])]
+    public function showAction(Request $request, Activity $activity): Response
     {
-        $groups = [];
-        if (null !== $user = $this->getUser()) {
-            assert($user instanceof LocalAccount);
+        $user = $this->getUser();
+        assert(null === $user || $user instanceof LocalAccount);
+
+        $form = $this->createInteractionForm();
+        $form->handleRequest($request);
+        if ($form->isSubmitted()) {
+            if (!$form->isValid() || null === $user) {
+                $this->addFlash('error', 'Verzoek kon niet verwerkt worden, probeer het opnieuw');
+
+                return $this->redirectToRoute('activity_show', ['activity' => $activity->getId()]);
+            }
+
+            $engage = $form->get('engage_single')->getData();
+            $disengage = $form->get('disengage_single')->getData();
+
+            assert(null === $engage || $engage instanceof PriceOption);
+            assert(null === $disengage || $disengage instanceof PriceOption);
+
+            if (null !== $engage) {
+                $this->engage($engage, $user);
+            } else {
+                assert(null !== $disengage);
+                $this->disengage($disengage, $user);
+            }
+
+            return $this->redirectToRoute('activity_show', ['activity' => $activity->getId()]);
+        }
+
+        $optionData = null;
+        $registrationData = null;
+        if (null !== $user) {
+            // Find all price options for the groups that this user is in
             $groups = $user->getRelations()->toArray();
-        }
-        $targetoptions = $this->em->getRepository(PriceOption::class)->findUpcomingByGroup($activity, $groups);
-        $forms = [];
-        foreach ($targetoptions as $option) {
-            $forms[] = [
+            $options = $this->em->getRepository(PriceOption::class)->findUpcomingByGroup($activity, $groups);
+
+            $optionData = array_map(fn (PriceOption $option) => [
                 'data' => $option,
-                'form' => $this->singleRegistrationForm($option)->createView(),
-            ];
-        }
-        $unregister = null;
-        if (null !== $this->getUser()) {
+                'engage' => $this->interactionForm('engage_single', $option),
+                'disengage' => $this->interactionForm('disengage_single', $option),
+                'waitlist' => $option->getWaitlist()->exists(fn ($key, WaitlistSpot $spot) => $spot->person === $user),
+            ], $options);
+
+            // Find the current registration of the user, and its interactions
             $registration = $this->em->getRepository(Registration::class)->findOneBy([
                 'activity' => $activity,
-                'person' => $this->getUser(),
+                'person' => $user,
                 'deletedate' => null,
             ]);
-            if (null !== $registration) {
-                $unregister = $this->singleUnregistrationForm($registration)->createView();
+            if (null !== $registration && null !== $option = $registration->getOption()) {
+                $registrationData = [
+                    'data' => $registration,
+                    'engage' => $this->interactionForm('engage_single', $option),
+                    'disengage' => $this->interactionForm('disengage_single', $option),
+                ];
             }
         }
 
         return $this->render('activity/show.html.twig', [
             'activity' => $activity,
-            'options' => $forms,
-            'unregister' => $unregister,
+            'options' => $optionData,
+            'registration' => $registrationData,
         ]);
     }
 
-    public function singleUnregistrationForm(Registration $registration): FormInterface
+    private function createInteractionForm(): FormInterface
     {
-        $activity = $registration->getActivity();
-        assert(null !== $activity);
-        $form = $this->createUnregisterForm($activity);
-        $form->get('registration_single')->setData($registration->getId());
+        $priceOptionTransformer = new CallbackTransformer(
+            fn (?PriceOption $option) => null !== $option ? $option->getId() : '',
+            fn (?string $id) => null !== $id ? $this->em->getRepository(PriceOption::class)->find($id) ?? throw new TransformationFailedException('Option could not be found') : null
+        );
 
-        return $form;
+        $builder = $this->createFormBuilder();
+
+        return $builder
+            ->add($builder->create('engage_single', HiddenType::class)->addModelTransformer($priceOptionTransformer))
+            ->add($builder->create('disengage_single', HiddenType::class)->addModelTransformer($priceOptionTransformer))
+            ->addEventListener(FormEvents::SUBMIT, function (SubmitEvent $event): void {
+                $data = $event->getData();
+                assert(is_array($data));
+                if (is_null($data['engage_single']) === is_null($data['disengage_single'])) {
+                    $event->getForm()->addError(new FormError('Either one of the fields should be empty.'));
+                }
+            })
+            ->getForm();
     }
 
-    public function singleRegistrationForm(PriceOption $option): FormInterface
+    /**
+     * @param 'engage_single'|'disengage_single' $field
+     */
+    private function interactionForm(string $field, PriceOption $priceOption): FormView
     {
-        $activity = $option->getActivity();
-        assert(null !== $activity);
-        $form = $this->createRegisterForm($activity);
-        $form->get('single_option')->setData($option->getId());
+        $form = $this->createInteractionForm();
+        $form->get($field)->setData($priceOption);
 
-        return $form;
-    }
-
-    private function createUnregisterForm(Activity $activity): FormInterface
-    {
-        return $this->createFormBuilder()
-            ->setAction($this->generateUrl('activity_unregister', ['activity' => $activity->getId()]))
-            ->add('registration_single', HiddenType::class)
-            ->getForm()
-        ;
-    }
-
-    private function createRegisterForm(Activity $activity): FormInterface
-    {
-        return $this->createFormBuilder()
-            ->setAction($this->generateUrl('activity_register', ['activity' => $activity->getId()]))
-            ->add('single_option', HiddenType::class)
-            ->getForm()
-        ;
+        return $form->createView();
     }
 }
