@@ -27,92 +27,66 @@
             <div class="-mb-16 mt-4">
                 {% if not is_granted('ROLE_USER') %}
                     <span class="cursor-not-allowed rounded-sm px-4 py-3 bg-red-200 text-white inline-block">Niet ingelogd</span>
-                {% elseif activity.start < "now"|date %}
-                    {% if app.user in (activity.currentRegistrations|map(reg => reg.person)) %}
+                {% elseif activity.start < date() %}
+                    {% if registration %}
                         <span class="cursor-not-allowed rounded-sm px-4 py-3 bg-red-200 text-white inline-block">Uitschrijvingen gesloten</span>
                     {% else %}
                         <span class="cursor-not-allowed rounded-sm px-4 py-3 bg-green-200 text-white inline-block">Inschrijvingen gesloten</span>
                     {% endif %}
-                {% else %}
-                    {% if app.user in (activity.currentRegistrations|map(reg => reg.person)) %}
-                        {% if "now"|date < activity.deadline %}
-                            {{ form_start(options|first.disengage) }}
-                            {{ form_widget(options|first.disengage) }}
-                            <button class="rounded-sm px-4 py-3 text-white bg-red-500 inline-block" type="submit">Afmelden</button>
-                            {{ form_end(options|first.disengage) }}
-                        {% else %}
-                            {% if app.user in (activity.waitlist|map(spot => spot.person)) %}
-                                {{ form_start(options|first.engage) }}
-                                {{ form_widget(options|first.engage) }}
-                                <button class="rounded-sm px-4 py-3 text-white bg-red-500 inline-block" type="submit">Aanbod intrekken</button>
-                                {{ form_end(options|first.engage) }}
-                            {% else %}
-                                {{ form_start(options|first.disengage) }}
-                                {{ form_widget(options|first.disengage) }}
-                                <button class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block" type="submit">Ticket aanbieden</button>
-                                {{ form_end(options|first.disengage) }}
-                            {% endif %}
-                        {% endif %}
+                {% elseif registration %}
+                    {% if date() < activity.deadline %}
+                        {{ form_start(registration.disengage) }}
+                        {{ form_widget(registration.disengage) }}
+                        <button class="rounded-sm px-4 py-3 text-white bg-red-500 inline-block" type="submit">Afmelden</button>
+                        {{ form_end(registration.disengage) }}
+                    {% elseif registration.data.transferable %}
+                        {{ form_start(registration.engage) }}
+                        {{ form_widget(registration.engage) }}
+                        <button class="rounded-sm px-4 py-3 text-white bg-red-500 inline-block" type="submit">Aanbod intrekken</button>
+                        {{ form_end(registration.engage) }}
                     {% else %}
-                        {% if options|length == 1 %}
-                            {% set option = options|first %}
-                            {{ form_start(option.engage) }}
-                            {{ form_widget(option.engage) }}
-                            {% if "now"|date < activity.deadline and not activity.atCapacity() %}
-                                <button class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block" type="submit">Aanmelden</button>
-                            {% elseif option.data.registrations|filter(r => r.transferable)|length > 0 %}
-                                <button class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block" type="submit">Ticket overnemen</button>
-                            {% else %}
-                                <button class="rounded-sm px-4 py-3 text-white bg-orange-500 inline-block" type="submit">Aanmelden wachtlijst</button>
-                            {% endif %}
-                            {{ form_end(option.engage) }}
-                            {% if option.waitlist %}
-                                {{ form_start(option.disengage) }}
-                                {{ form_widget(option.disengage) }}
-                                    <button class="rounded-sm px-4 py-3 text-white bg-red-500 inline-block" type="submit">Afmelden wachtlijst</button>
-                                {{ form_end(option.disengage) }}
-                            {% endif %}
-                        {% else %}
-                            <input type="checkbox" id="registermodal" class="hidden peer" />
-                            <label for="registermodal" class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block">Aanmelden</label>
-                            <label for="registermodal" class="fixed left-0 top-0 z-50 size-full bg-black/50 hidden peer-checked:block"></label>
-                            <div class="fixed size-fit m-auto max-w-full p-8 left-0 right-0 top-0 bottom-0 z-50 hidden peer-checked:block">
-                                <div class="bg-white rounded-sm text-black">
-                                    <h2 class="text-center text-2xl font-extrabold p-4 pb-0">Selecteer optie</h2>
-                                    <table class="border-spacing-2 border-separate p-2">
-                                        <tbody>
-                                        {% for option in options|sort((a, b)=>a.data.price<=>b.data.price) %}
-                                            <tr>
-                                                <td>{{ option.data.name }}</td>
-                                                <td>&euro; {{ '%01.2f'|format(option.data.price / 100) }}</td>
-                                                <td>
-                                                    {{ form_start(option.engage) }}
-                                                    {{ form_widget(option.engage) }}
-                                                    {% if "now"|date < activity.deadline and not activity.atCapacity() %}
-                                                        <button class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block" type="submit">Aanmelden</button>
-                                                    {% elseif option.data.registrations|filter(r => r.transferable)|length > 0 %}
-                                                        <button class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block" type="submit">Ticket overnemen</button>
-                                                    {% else %}
-                                                        <button class="rounded-sm px-4 py-3 text-white bg-orange-500 inline-block" type="submit">Aanmelden wachtlijst</button>
-                                                    {% endif %}
-                                                    {{ form_end(option.engage) }}
-                                                </td>
-                                                <td>
-                                                    {% if option.waitlist %}
-                                                        {{ form_start(option.disengage) }}
-                                                        {{ form_widget(option.disengage) }}
-                                                            <button class="rounded-sm px-4 py-3 text-white bg-red-500 inline-block" type="submit">Afmelden wachtlijst</button>
-                                                        {{ form_end(option.disengage) }}
-                                                    {% endif %}
-                                                </td>
-                                            </tr>
-                                        {% endfor %}
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                        {% endif %}
+                        {{ form_start(registration.disengage) }}
+                        {{ form_widget(registration.disengage) }}
+                        <button class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block" type="submit">Ticket aanbieden</button>
+                        {{ form_end(registration.disengage) }}
                     {% endif %}
+                {% elseif options|length == 1 %}
+                    {% set option = options|first %}
+                    {% include 'activity/engage.html.twig' %}
+                    {% if option.waitlist %}
+                        {{ form_start(option.disengage) }}
+                        {{ form_widget(option.disengage) }}
+                        <button class="rounded-sm px-4 py-3 text-white bg-red-500 inline-block" type="submit">Afmelden wachtlijst</button>
+                        {{ form_end(option.disengage) }}
+                    {% endif %}
+                {% else %}
+                    <input type="checkbox" id="registermodal" class="hidden peer" />
+                    <label for="registermodal" class="rounded-sm px-4 py-3 text-white bg-green-500 inline-block">Aanmelden</label>
+                    <label for="registermodal" class="fixed left-0 top-0 z-50 size-full bg-black/50 hidden peer-checked:block"></label>
+                    <div class="fixed size-fit m-auto max-w-full p-8 left-0 right-0 top-0 bottom-0 z-50 hidden peer-checked:block">
+                        <div class="bg-white rounded-sm text-black">
+                            <h2 class="text-center text-2xl font-extrabold p-4 pb-0">Selecteer optie</h2>
+                            <table class="border-spacing-2 border-separate p-2">
+                                <tbody>
+                                {% for option in options|sort((a, b)=>a.data.price<=>b.data.price) %}
+                                    <tr>
+                                        <td>{{ option.data.name }}</td>
+                                        <td>&euro; {{ '%01.2f'|format(option.data.price / 100) }}</td>
+                                        <td>{% include 'activity/engage.html.twig' %}</td>
+                                        <td>
+                                            {% if option.waitlist %}
+                                                {{ form_start(option.disengage) }}
+                                                {{ form_widget(option.disengage) }}
+                                                <button class="rounded-sm px-4 py-3 text-white bg-red-500 inline-block" type="submit">Afmelden wachtlijst</button>
+                                                {{ form_end(option.disengage) }}
+                                            {% endif %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
                 {% endif %}
             </div>
         {% endif %}

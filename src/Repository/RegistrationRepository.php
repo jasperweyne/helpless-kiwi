@@ -3,6 +3,7 @@
 namespace App\Repository;
 
 use App\Entity\Activity\Activity;
+use App\Entity\Activity\PriceOption;
 use App\Entity\Activity\Registration;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
@@ -53,17 +54,17 @@ class RegistrationRepository extends ServiceEntityRepository
     }
 
     /**
-     * @return Registration[] Returns an array of Activity objects
-     *                        that are available to swap
+     * @return Registration[] Returns the registrations offered for transfer
+     *                        for an option, the oldest offer first
      */
-    public function findAvailableTickets(Activity $activity)
+    public function findAvailableTickets(PriceOption $option)
     {
         return $this->createQueryBuilder('r')
-            ->where('r.activity = :activity')
-            ->setParameter('activity', $activity)
+            ->where('r.option = :option')
+            ->setParameter('option', $option)
             ->andWhere('r.deletedate IS null')
-            ->andWhere('r.transferable IS NOT null')
-            ->orderBy('r.transferable', 'ASC')
+            ->andWhere('r.transferableSince IS NOT null')
+            ->orderBy('r.transferableSince', 'ASC')
             ->getQuery()
             ->getResult()
         ;

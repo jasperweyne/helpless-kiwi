@@ -443,12 +443,11 @@ class Activity
     }
 
     /**
-     * Returns whether the activity is at/over capacity
-     * If so, new registrations should be placed in the waitlist.
+     * Returns whether the activity is at/over capacity.
      */
     public function atCapacity(): bool
     {
-        return $this->hasCapacity() && ($this->getCurrentRegistrations()->count() >= $this->getCapacity() || $this->getWaitlist()->count() > 0);
+        return $this->hasCapacity() && $this->getCurrentRegistrations()->count() >= $this->getCapacity();
     }
 
     public function getPresent(): ?int

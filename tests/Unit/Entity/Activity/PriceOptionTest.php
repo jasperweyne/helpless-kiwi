@@ -5,7 +5,9 @@ namespace Tests\Unit\Entity\Activity;
 use App\Entity\Activity\Activity;
 use App\Entity\Activity\PriceOption;
 use App\Entity\Activity\Registration;
+use App\Entity\Activity\WaitlistSpot;
 use App\Entity\Group\Group;
+use App\Entity\Security\LocalAccount;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Symfony\Bundle\FrameworkBundle\Test\KernelTestCase;
@@ -21,7 +23,6 @@ class PriceOptionTest extends KernelTestCase
 {
     protected PriceOption $priceOption;
 
-    /** {@inheritdoc} */
     protected function setUp(): void
     {
         parent::setUp();
@@ -30,7 +31,6 @@ class PriceOptionTest extends KernelTestCase
         $this->priceOption = new PriceOption();
     }
 
-    /** {@inheritdoc} */
     protected function tearDown(): void
     {
         parent::tearDown();
@@ -223,13 +223,61 @@ class PriceOptionTest extends KernelTestCase
         self::assertNotSame($registration, $property->getValue($this->priceOption));
     }
 
+    public function testGetWaitlist(): void
+    {
+        $expected = new ArrayCollection();
+        $property = (new \ReflectionClass(PriceOption::class))
+            ->getProperty('waitlist');
+        $property->setValue($this->priceOption, $expected);
+        self::assertSame($expected, $this->priceOption->getWaitlist());
+    }
+
+    public function testAtCapacityWithoutActivity(): void
+    {
+        self::assertFalse($this->priceOption->atCapacity());
+    }
+
+    public function testAtCapacityWithoutCapacity(): void
+    {
+        (new Activity())->addOption($this->priceOption);
+        $this->priceOption->getWaitlist()->add(new WaitlistSpot(new LocalAccount(), $this->priceOption));
+        self::assertFalse($this->priceOption->atCapacity());
+    }
+
+    public function testAtCapacityBelowCapacity(): void
+    {
+        (new Activity())->setCapacity(1)->addOption($this->priceOption);
+        self::assertFalse($this->priceOption->atCapacity());
+    }
+
+    public function testAtCapacityWhenActivityFull(): void
+    {
+        (new Activity())->setCapacity(1)->addOption($this->priceOption)->addRegistration(new Registration());
+        self::assertTrue($this->priceOption->atCapacity());
+    }
+
+    public function testAtCapacityWithWaitlist(): void
+    {
+        $activity = (new Activity())->setCapacity(5)->addOption($this->priceOption);
+
+        // Others waiting for this option keep it full, while other options remain available
+        $other = new PriceOption();
+        $activity->addOption($other);
+        $this->priceOption->getWaitlist()->add(new WaitlistSpot(new LocalAccount(), $this->priceOption));
+        self::assertTrue($this->priceOption->atCapacity());
+        self::assertFalse($other->atCapacity());
+    }
+
     public function testClone(): void
     {
         $this->priceOption->setId('test'); // make sure id has value assigned
+        $this->priceOption->getWaitlist()->add(new WaitlistSpot(new LocalAccount(), $this->priceOption));
         $copy = clone $this->priceOption;
 
         self::assertNotSame($copy->getId(), $this->priceOption->getId());
         self::assertEmpty($copy->getRegistrations());
         self::assertNull($copy->getActivity());
+        self::assertEmpty($copy->getWaitlist());
+        self::assertNotSame($copy->getWaitlist(), $this->priceOption->getWaitlist());
     }
 }

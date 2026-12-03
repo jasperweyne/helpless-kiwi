@@ -11,7 +11,7 @@
         {{ form_widget(form) }}
             <div class="button-group">
                 <button type="submit">Ja, meld af</button>
-                <a href="{{ path('admin_activity_show', { 'id': waitlist.option.activity.id }) }}">Annuleren</a>
+                <a href="{{ path('admin_activity_show', { 'activity': waitlist.option.activity.id }) }}">Annuleren</a>
             </div>
         {{ form_end(form) }}
     </div>

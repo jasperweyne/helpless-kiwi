@@ -5,6 +5,7 @@ namespace Tests\Unit\Entity\Activity;
 use App\Entity\Activity\Activity;
 use App\Entity\Activity\PriceOption;
 use App\Entity\Activity\Registration;
+use App\Entity\Activity\WaitlistSpot;
 use App\Entity\Group\Group;
 use App\Entity\Location\Location;
 use App\Entity\Security\LocalAccount;
@@ -459,10 +460,34 @@ class ActivityTest extends KernelTestCase
         self::assertSame($expected, $property->getValue($this->activity));
     }
 
-    public function testAtCapacity(): void
+    public function testAtCapacityWithoutCapacity(): void
     {
-        /* @todo This test is incomplete. */
-        self::markTestIncomplete();
+        $this->activity->addRegistration(new Registration());
+        self::assertFalse($this->activity->atCapacity());
+    }
+
+    public function testAtCapacityBelowCapacity(): void
+    {
+        $this->activity->setCapacity(2);
+        $this->activity->addOption(new PriceOption());
+        $this->activity->addRegistration(new Registration());
+        self::assertFalse($this->activity->atCapacity());
+    }
+
+    public function testAtCapacityWhenFull(): void
+    {
+        $this->activity->setCapacity(1);
+        $this->activity->addRegistration(new Registration());
+        self::assertTrue($this->activity->atCapacity());
+    }
+
+    public function testAtCapacityIgnoresDeregistrations(): void
+    {
+        $this->activity->setCapacity(1);
+        $registration = new Registration();
+        $registration->setDeleteDate(new \DateTime());
+        $this->activity->addRegistration($registration);
+        self::assertFalse($this->activity->atCapacity());
     }
 
     public function testGetPresent(): void
@@ -578,5 +603,42 @@ class ActivityTest extends KernelTestCase
         self::assertNull($copy->getDeadline());
         self::assertNull($copy->getVisibleAfter());
         self::assertNull($copy->getPresent());
+    }
+
+    public function testGetWaitlistEmpty(): void
+    {
+        self::assertEmpty($this->activity->getWaitlist());
+
+        $this->activity->addOption(new PriceOption());
+        self::assertEmpty($this->activity->getWaitlist());
+    }
+
+    public function testGetWaitlistSortedByTimestamp(): void
+    {
+        $optionA = new PriceOption();
+        $optionB = new PriceOption();
+        $this->activity->addOption($optionA);
+        $this->activity->addOption($optionB);
+
+        // Spots are grouped per option, but should be returned in chronological order
+        $third = $this->createWaitlistSpot($optionB, '-1 hour');
+        $first = $this->createWaitlistSpot($optionB, '-3 hours');
+        $second = $this->createWaitlistSpot($optionA, '-2 hours');
+
+        $waitlist = $this->activity->getWaitlist();
+        self::assertSame([$first, $second, $third], $waitlist->toArray());
+    }
+
+    private function createWaitlistSpot(PriceOption $option, string $timestamp): WaitlistSpot
+    {
+        // The timestamp is a readonly property set by the constructor, hence bypass it
+        $reflection = new \ReflectionClass(WaitlistSpot::class);
+        $spot = $reflection->newInstanceWithoutConstructor();
+        $reflection->getProperty('person')->setValue($spot, new LocalAccount());
+        $reflection->getProperty('option')->setValue($spot, $option);
+        $reflection->getProperty('timestamp')->setValue($spot, new \DateTimeImmutable($timestamp));
+        $option->getWaitlist()->add($spot);
+
+        return $spot;
     }
 }

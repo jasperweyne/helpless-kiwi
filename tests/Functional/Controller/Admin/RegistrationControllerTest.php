@@ -3,7 +3,10 @@
 namespace Tests\Functional\Controller\Admin;
 
 use App\Entity\Activity\Activity;
+use App\Entity\Activity\PriceOption;
 use App\Entity\Activity\Registration;
+use App\Entity\Activity\WaitlistSpot;
+use App\Entity\Security\LocalAccount;
 use App\Tests\AuthWebTestCase;
 use Doctrine\ORM\EntityManagerInterface;
 
@@ -191,6 +194,126 @@ class RegistrationControllerTest extends AuthWebTestCase
 
         // assert
         self::assertEquals(403, $this->client->getResponse()->getStatusCode());
+    }
+
+    public function testWaitlistAddActionGet(): void
+    {
+        // Arrange
+        $activity = $this->em->getRepository(Activity::class)->findOneBy(['name' => 'activity_1']);
+        self::assertNotNull($activity);
+        $id = $activity->getId();
+
+        // Act
+        $this->client->request('GET', $this->controller."/waitlist/new/{$id}");
+
+        // Assert
+        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
+        self::assertPageTitleContains('Nieuwe aanmelding wachtlijst voor');
+        self::assertSelectorExists('#waitlist_spot_person');
+        self::assertSelectorExists('#waitlist_spot_option');
+        self::assertSelectorCount($activity->getOptions()->count(), '#waitlist_spot_option option');
+    }
+
+    public function testWaitlistAddActionPost(): void
+    {
+        // Arrange
+        $activity = $this->em->getRepository(Activity::class)->findOneBy(['name' => 'activity_1']);
+        $person = $this->em->getRepository(LocalAccount::class)->findOneBy(['email' => 'reserve1@kiwi.nl']);
+        $option = $this->em->getRepository(PriceOption::class)->findOneBy(['name' => 'reg_test']);
+        self::assertNotNull($activity);
+        self::assertNotNull($person);
+        self::assertNotNull($option);
+        $id = $activity->getId();
+
+        // Act
+        $this->client->request('GET', $this->controller."/waitlist/new/{$id}");
+        $this->client->submitForm('Toevoegen', [
+            'waitlist_spot[person]' => $person->getId(),
+            'waitlist_spot[option]' => $option->getId(),
+        ]);
+
+        // Assert
+        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
+        self::assertSelectorTextContains('.container', 'Aangemeld op de wachtlijst!');
+        $spot = $this->em->getRepository(WaitlistSpot::class)->findOneBy(['person' => $person, 'option' => $option]);
+        self::assertNotNull($spot);
+    }
+
+    public function testWaitlistAddActionNoAccess(): void
+    {
+        // Arrange
+        $activity = $this->em->getRepository(Activity::class)->findOneBy(['name' => 'activity_1']);
+        self::assertNotNull($activity);
+        $id = $activity->getId();
+
+        // Act
+        $this->logout();
+        $this->login([]);
+        $this->client->request('GET', $this->controller."/waitlist/new/{$id}");
+
+        // Assert
+        self::assertEquals(403, $this->client->getResponse()->getStatusCode());
+    }
+
+    public function testWaitlistRemoveActionGet(): void
+    {
+        // Arrange
+        $spot = $this->createWaitlistSpot();
+
+        // Act
+        $this->client->request('GET', $this->controller."/waitlist/remove/{$spot->id}");
+
+        // Assert
+        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
+        self::assertSelectorExists('form');
+    }
+
+    /**
+     * @depends testWaitlistRemoveActionGet
+     */
+    public function testWaitlistRemoveActionPost(): void
+    {
+        // Arrange
+        $spot = $this->createWaitlistSpot();
+        $id = $spot->id;
+
+        // Act
+        $this->client->request('GET', $this->controller."/waitlist/remove/{$id}");
+        $this->client->submitForm('Ja, meld af');
+
+        // Assert
+        self::assertEquals(200, $this->client->getResponse()->getStatusCode());
+        self::assertSelectorTextContains('.container', 'Afgemeld van de wachtlijst!');
+        $this->em->clear();
+        self::assertNull($this->em->getRepository(WaitlistSpot::class)->find($id));
+    }
+
+    public function testWaitlistRemoveActionNoAccess(): void
+    {
+        // Arrange
+        $spot = $this->createWaitlistSpot();
+
+        // Act
+        $this->logout();
+        $this->login([]);
+        $this->client->request('GET', $this->controller."/waitlist/remove/{$spot->id}");
+
+        // Assert
+        self::assertEquals(403, $this->client->getResponse()->getStatusCode());
+    }
+
+    private function createWaitlistSpot(): WaitlistSpot
+    {
+        $person = $this->em->getRepository(LocalAccount::class)->findOneBy(['email' => 'reserve1@kiwi.nl']);
+        $option = $this->em->getRepository(PriceOption::class)->findOneBy(['name' => 'reg_test']);
+        self::assertNotNull($person);
+        self::assertNotNull($option);
+
+        $spot = new WaitlistSpot($person, $option);
+        $this->em->persist($spot);
+        $this->em->flush();
+
+        return $spot;
     }
 
     /**

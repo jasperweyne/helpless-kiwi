@@ -25,7 +25,7 @@ class WaitlistSpot
         #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
         public readonly LocalAccount $person,
         #[ORM\ManyToOne(inversedBy: 'waitlist')]
-        #[ORM\JoinColumn(nullable: false)]
+        #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
         public readonly PriceOption $option,
     ) {
         $this->timestamp = new \DateTimeImmutable('now');

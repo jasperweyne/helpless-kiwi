@@ -283,14 +283,14 @@
                             </tr>
                         </thead>
                         <tbody>
-                        {% for registration in activity.waitlist %}
+                        {% for spot in activity.waitlist %}
                             <tr>
-                                <td>{{ registration.person.canonical ?? 'Onbekend' }}</td>
-                                <td>{{ registration.option.name }}</td>
-                                <td>{{ registration.timestamp|date('Y-m-d H:i:s')  }} </td>
+                                <td>{{ spot.person.canonical ?? 'Onbekend' }}</td>
+                                <td>{{ spot.option.name }}</td>
+                                <td>{{ spot.timestamp|date('Y-m-d H:i:s')  }} </td>
                                 <td>
-                                    <a href="{{ path('admin_activity_registration_waitlist_remove', { 'id': registration.id }) }}">Afmelden</a>
-                                    <a href="mailto:{{ registration.person.email }}" target="_blank">Mailen</a>
+                                    <a href="{{ path('admin_activity_registration_waitlist_remove', { 'spot': spot.id }) }}">Afmelden</a>
+                                    <a href="mailto:{{ spot.person.email }}" target="_blank">Mailen</a>
                                 </td>
                             </tr>
                         {% else %}
@@ -299,7 +299,7 @@
                             </tr>
                         {% endfor %}
                             <tr>
-                                <td><a href="{{ path('admin_activity_registration_waitlist_add', { 'id': activity.id }) }}">Aanmelding wachtlijst toevoegen</a></td>
+                                <td><a href="{{ path('admin_activity_registration_waitlist_add', { 'activity': activity.id }) }}">Aanmelding wachtlijst toevoegen</a></td>
                             </tr>
                         </tbody>
                     </table>

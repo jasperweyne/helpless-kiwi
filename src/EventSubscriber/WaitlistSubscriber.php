@@ -2,11 +2,11 @@
 
 namespace App\EventSubscriber;
 
-use App\Entity\Activity\PriceOption;
 use App\Entity\Activity\Registration;
 use App\Entity\Activity\WaitlistSpot;
 use App\Entity\Security\LocalAccount;
 use App\Event\RegistrationAddedEvent;
+use App\Event\RegistrationOfferedEvent;
 use App\Event\RegistrationRemovedEvent;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bridge\Twig\Mime\TemplatedEmail;
@@ -33,6 +33,9 @@ class WaitlistSubscriber implements EventSubscriberInterface
             RegistrationRemovedEvent::class => [
                 ['checkWaitlist', 10],
             ],
+            RegistrationOfferedEvent::class => [
+                ['notifyWaitlist', 0],
+            ],
         ];
     }
 
@@ -45,8 +48,11 @@ class WaitlistSubscriber implements EventSubscriberInterface
             return;
         }
 
+        // Once registered, the person no longer waits for any option of the activity
+        $activity = $registration->getActivity();
+        assert(null !== $activity);
         $removals = $this->em->getRepository(WaitlistSpot::class)->findBy([
-            'option' => $registration->getOption(),
+            'option' => $activity->getOptions()->toArray(),
             'person' => $person,
         ]);
 
@@ -57,25 +63,13 @@ class WaitlistSubscriber implements EventSubscriberInterface
 
     public function checkWaitlist(RegistrationRemovedEvent $event): void
     {
+        // Before the deadline, the freed place goes to the first person waiting for the same option
         $option = $event->getRegistration()->getOption();
-        if (null === $option || null === ($activity = $option->getActivity())) {
+        $activity = $option?->getActivity();
+        if (null === $activity || $activity->getDeadline() < new \DateTime('now')) {
             return;
         }
 
-        // make sure you don't add someone if the activity was over capacity
-        /* if ($activity->atCapacity()) { */
-        /*     return; */
-        /* } */
-
-        if ($activity->getDeadline() > new \DateTime('now')) {
-            $this->addFromWaitlist($option);
-        } elseif ($activity->getStart() > new \DateTime('now')) {
-            $this->notifyWaitlist($option);
-        }
-    }
-
-    private function addFromWaitlist(PriceOption $option): void
-    {
         if (false === $spot = $option->getWaitlist()->first()) {
             return; // no one on the waitlist
         }
@@ -84,17 +78,23 @@ class WaitlistSubscriber implements EventSubscriberInterface
         $registration
             ->setOption($option)
             ->setPerson($spot->person)
-            ->setActivity($option->getActivity())
+            ->setActivity($activity)
         ;
 
         $this->dispatcher->dispatch(new RegistrationAddedEvent($registration, true));
     }
 
-    private function notifyWaitlist(PriceOption $option): void
+    public function notifyWaitlist(RegistrationOfferedEvent $event): void
     {
+        $option = $event->getRegistration()->getOption();
+        if (null === $option) {
+            return;
+        }
+
         foreach ($option->getWaitlist() as $spot) {
+            assert(is_string($spot->person->getEmail()));
             $this->mailer->send((new TemplatedEmail())
-                ->to($spot->person)
+                ->to($spot->person->getEmail())
                 ->subject('Er is een ticket aangeboden voor '.($option->getActivity()?->getName() ?? ''))
                 ->htmlTemplate('email/waitlist_notify.html.twig')
                 ->context([

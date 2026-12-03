@@ -73,7 +73,10 @@ class RegistrationSubscriber implements EventSubscriberInterface
         if ($registrant->getName() !== $this->getUser()->getName()) {
             $name = ' van '.$registrant->getName();
         }
-        $this->getFlashbag()->add('success', 'Afmelding'.$name.' gelukt!');
+
+        if (!$event->generated) {
+            $this->getFlashbag()->add('success', 'Afmelding'.$name.' gelukt!');
+        }
     }
 
     private function getFlashbag(): FlashBagInterface

@@ -199,6 +199,17 @@ class PriceOption
         return $this->waitlist;
     }
 
+    /**
+     * Returns whether new registrations for this option should be placed in its
+     * waitlist, as the activity is at capacity or others are already waiting.
+     */
+    public function atCapacity(): bool
+    {
+        $activity = $this->getActivity();
+
+        return null !== $activity && $activity->hasCapacity() && ($activity->atCapacity() || !$this->waitlist->isEmpty());
+    }
+
     public function __clone()
     {
         $this->id = null;

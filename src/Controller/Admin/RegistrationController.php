@@ -161,7 +161,7 @@ class RegistrationController extends AbstractController
     /**
      * Add someone to an activity waitlist.
      */
-    #[Route('/waitlist/new/{id}', name: 'waitlist_add', methods: ['GET', 'POST'])]
+    #[Route('/waitlist/new/{activity}', name: 'waitlist_add', methods: ['GET', 'POST'])]
     public function waitlistAddAction(
         Request $request,
         Activity $activity,
@@ -177,8 +177,11 @@ class RegistrationController extends AbstractController
             /** @var array{person: LocalAccount, option: PriceOption} */
             $data = $form->getData();
 
-            $this->em->persist(new WaitlistSpot($data['person'], $data['option']));
-            $this->em->flush();
+            // Adding someone who is already waiting for this option is a no-op
+            if (null === $this->em->getRepository(WaitlistSpot::class)->findOneBy($data)) {
+                $this->em->persist(new WaitlistSpot($data['person'], $data['option']));
+                $this->em->flush();
+            }
 
             $this->addFlash('success', 'Aangemeld op de wachtlijst!');
 
@@ -197,7 +200,7 @@ class RegistrationController extends AbstractController
     /**
      * Remove someone from the activity waitlist.
      */
-    #[Route('/waitlist/remove/{id}', name: 'waitlist_remove')]
+    #[Route('/waitlist/remove/{spot}', name: 'waitlist_remove')]
     public function waitlistRemoveAction(
         Request $request,
         WaitlistSpot $spot,

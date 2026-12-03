@@ -62,8 +62,8 @@ class Registration
 
     #[ORM\Column(name: 'transferable', type: 'datetime', nullable: true)]
     #[GQL\Field(type: 'DateTimeScalar')]
-    #[GQL\Description('Whether this registration is available for transfer to another user.')]
-    private ?\DateTime $transferable = null;
+    #[GQL\Description('Since when this registration is offered for transfer to another user, if it is.')]
+    private ?\DateTime $transferableSince = null;
 
     /**
      * Get id.
@@ -195,17 +195,17 @@ class Registration
 
     public function isTransferable(): bool
     {
-        return null !== $this->transferable;
+        return null !== $this->transferableSince;
     }
 
     public function getTransferableSince(): ?\DateTime
     {
-        return $this->transferable;
+        return $this->transferableSince;
     }
 
     public function setTransferable(bool $transferable): self
     {
-        $this->transferable = $transferable ? $this->transferable ?? new \DateTime('now') : null;
+        $this->transferableSince = $transferable ? $this->transferableSince ?? new \DateTime('now') : null;
 
         return $this;
     }

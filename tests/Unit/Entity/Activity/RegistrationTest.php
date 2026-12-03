@@ -208,4 +208,39 @@ class RegistrationTest extends KernelTestCase
         $this->registration->setComment($expected);
         self::assertSame($expected, $property->getValue($this->registration));
     }
+
+    public function testIsTransferableDefault(): void
+    {
+        self::assertFalse($this->registration->isTransferable());
+        self::assertNull($this->registration->getTransferableSince());
+    }
+
+    public function testSetTransferable(): void
+    {
+        $result = $this->registration->setTransferable(true);
+
+        self::assertSame($this->registration, $result);
+        self::assertTrue($this->registration->isTransferable());
+        self::assertInstanceOf(\DateTime::class, $this->registration->getTransferableSince());
+    }
+
+    public function testSetTransferableKeepsOriginalTimestamp(): void
+    {
+        $expected = new \DateTime('-1 day');
+        $property = (new \ReflectionClass(Registration::class))
+            ->getProperty('transferableSince');
+        $property->setValue($this->registration, $expected);
+
+        $this->registration->setTransferable(true);
+        self::assertSame($expected, $this->registration->getTransferableSince());
+    }
+
+    public function testSetNotTransferable(): void
+    {
+        $this->registration->setTransferable(true);
+        $this->registration->setTransferable(false);
+
+        self::assertFalse($this->registration->isTransferable());
+        self::assertNull($this->registration->getTransferableSince());
+    }
 }

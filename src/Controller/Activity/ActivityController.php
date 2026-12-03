@@ -8,6 +8,7 @@ use App\Entity\Activity\Registration;
 use App\Entity\Activity\WaitlistSpot;
 use App\Entity\Security\LocalAccount;
 use App\Event\RegistrationAddedEvent;
+use App\Event\RegistrationOfferedEvent;
 use App\Event\RegistrationRemovedEvent;
 use App\Template\Attribute\MenuItem;
 use Doctrine\ORM\EntityManagerInterface;
@@ -19,6 +20,7 @@ use Symfony\Component\Form\Extension\Core\Type\HiddenType;
 use Symfony\Component\Form\FormError;
 use Symfony\Component\Form\FormEvents;
 use Symfony\Component\Form\FormInterface;
+use Symfony\Component\Form\FormView;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Annotation\Route;
@@ -61,37 +63,43 @@ class ActivityController extends AbstractController
         PriceOption $priceOption,
         LocalAccount $user,
     ): void {
-        assert(null !== $priceOption->getActivity());
-        if ($priceOption->getActivity()->getStart() < new \DateTime('now')) {
+        $activity = $priceOption->getActivity();
+        assert(null !== $activity);
+        if ($activity->getStart() < new \DateTime('now')) {
             $this->addFlash('error', 'Activiteit is al begonnen');
 
             return;
         }
 
-        /** @var Registration[] */
-        $registrated = $this->em->getRepository(Registration::class)->findBy([
-            'activity' => $priceOption->getActivity(),
+        /** @var ?Registration $registration */
+        $registration = $this->em->getRepository(Registration::class)->findOneBy([
+            'activity' => $activity,
             'person' => $user,
             'deletedate' => null,
-        ], limit: 1);
+        ]);
 
-        /** @var WaitlistSpot[] */
-        $waitListSpots = $this->em->getRepository(WaitlistSpot::class)->findBy([
-            'person' => $user,
-            'option' => $priceOption,
-        ], limit: 1);
-
-        if (0 != count($registrated)) {
-            $registrated = $registrated[0];
-            if ($priceOption->getActivity()->getDeadline() > new \DateTime('now')) {
-                $this->events->dispatch(new RegistrationRemovedEvent($registrated));
+        if (null !== $registration) {
+            if ($activity->getDeadline() > new \DateTime('now')) {
+                $this->events->dispatch(new RegistrationRemovedEvent($registration));
 
                 return;
             }
-            $registrated->setTransferable(true);
-            $this->em->flush();
-        } elseif (0 != count($waitListSpots)) {
-            $spot = $waitListSpots[0];
+
+            // After the deadline the registration is binding, but its ticket can be offered to others
+            if (!$registration->isTransferable()) {
+                $registration->setTransferable(true);
+                $this->em->flush();
+                $this->events->dispatch(new RegistrationOfferedEvent($registration));
+            }
+
+            return;
+        }
+
+        $spot = $this->em->getRepository(WaitlistSpot::class)->findOneBy([
+            'option' => $priceOption,
+            'person' => $user,
+        ]);
+        if (null !== $spot) {
             $this->em->remove($spot);
             $this->em->flush();
         }
@@ -101,51 +109,40 @@ class ActivityController extends AbstractController
         PriceOption $priceOption,
         LocalAccount $user,
     ): void {
-        assert(null !== $priceOption->getActivity());
-        if ($priceOption->getActivity()->getStart() < new \DateTime('now')) {
+        $activity = $priceOption->getActivity();
+        assert(null !== $activity);
+        if ($activity->getStart() < new \DateTime('now')) {
             $this->addFlash('error', 'Activiteit is al begonnen');
 
             return;
         }
 
-        /** @var Registration[] */
-        $registrated = $this->em->getRepository(Registration::class)->findBy([
-            'activity' => $priceOption->getActivity(),
+        /** @var ?Registration $registration */
+        $registration = $this->em->getRepository(Registration::class)->findOneBy([
+            'activity' => $activity,
             'person' => $user,
             'deletedate' => null,
-        ], limit: 1);
-
-        /** @var ?WaitlistSpot $waitlist */
-        $waitlist = $this->em->getRepository(WaitlistSpot::class)->findOneBy([
-            'option' => $priceOption->getActivity()->getOptions()->toArray(),
-            'person' => $user,
         ]);
 
-        if (0 != count($registrated)) {
-            if (null == $waitlist) {
-                $this->addFlash('error', 'We shat the bed, sorry');
-
-                return;
-            }
-            $registrated = $registrated[0];
-            $registrated->setTransferable(false);
+        // Already registered, so withdraw the offer to transfer the ticket
+        if (null !== $registration) {
+            $registration->setTransferable(false);
             $this->em->flush();
 
             return;
         }
-        if ($priceOption->getActivity()->getDeadline() > new \DateTime('now')) {
-            if ($priceOption->getActivity()->atCapacity()) {
-                if (null === $waitlist) {
-                    $waitSpot = new WaitlistSpot($user, $priceOption);
-                    $this->em->persist($waitSpot);
-                    $this->em->flush();
-                }
 
-                return;
+        // Before the deadline, register if the option isn't full. After the deadline, take over an offered ticket
+        $beforeDeadline = $activity->getDeadline() > new \DateTime('now');
+        $ticket = $beforeDeadline ? null : $this->em->getRepository(Registration::class)->findAvailableTickets($priceOption)[0] ?? null;
+        if ($beforeDeadline ? !$priceOption->atCapacity() : null !== $ticket) {
+            if (null !== $ticket) {
+                $this->events->dispatch(new RegistrationRemovedEvent($ticket, true));
             }
+
             $registration = new Registration();
             $registration
-                ->setActivity($priceOption->getActivity())
+                ->setActivity($activity)
                 ->setOption($priceOption)
                 ->setPerson($user);
 
@@ -154,25 +151,15 @@ class ActivityController extends AbstractController
             return;
         }
 
-        /** @var ?Registration $freeSpot */
-        $freeSpot = $this->em->getRepository(Registration::class)->findAvailableTickets($priceOption->getActivity())[0] ?? null;
-        if (null === $freeSpot) {
-            if (null === $waitlist) {
-                $waitSpot = new WaitlistSpot($user, $priceOption);
-                $this->em->persist($waitSpot);
-                $this->em->flush();
-            }
-
-            return;
+        // Otherwise, wait for a place or ticket for this option
+        $spot = $this->em->getRepository(WaitlistSpot::class)->findOneBy([
+            'option' => $priceOption,
+            'person' => $user,
+        ]);
+        if (null === $spot) {
+            $this->em->persist(new WaitlistSpot($user, $priceOption));
+            $this->em->flush();
         }
-        $this->events->dispatch(new RegistrationRemovedEvent($freeSpot));
-        $registration = new Registration();
-        $registration
-            ->setActivity($priceOption->getActivity())
-            ->setOption($priceOption)
-            ->setPerson($user);
-
-        $this->events->dispatch(new RegistrationAddedEvent($registration));
     }
 
     /**
@@ -210,34 +197,38 @@ class ActivityController extends AbstractController
         }
 
         $optionData = null;
+        $registrationData = null;
         if (null !== $user) {
             // Find all price options for the groups that this user is in
             $groups = $user->getRelations()->toArray();
             $options = $this->em->getRepository(PriceOption::class)->findUpcomingByGroup($activity, $groups);
 
-            // Find current waitlist/registration for user
-            $waitlist = $this->em->getRepository(WaitlistSpot::class)->findBy([
-                'option' => $activity->getOptions()->toArray(),
-                'person' => $user,
-            ]);
+            $optionData = array_map(fn (PriceOption $option) => [
+                'data' => $option,
+                'engage' => $this->interactionForm('engage_single', $option),
+                'disengage' => $this->interactionForm('disengage_single', $option),
+                'waitlist' => $option->getWaitlist()->exists(fn ($key, WaitlistSpot $spot) => $spot->person === $user),
+            ], $options);
 
-            $optionData = array_combine(
-                array_map(fn (PriceOption $option) => strval($option->getId()), $options),
-                array_map(fn (PriceOption $option) => [
-                    'data' => $option,
-                    'engage' => $this->engageForm($option)->createView(),
-                    'disengage' => $this->disengageForm($option)->createView(),
-                    'waitlist' => 0 < count(array_filter(
-                        $waitlist,
-                        fn (WaitlistSpot $w) => $w->option === $option
-                    )),
-                ], $options)
-            );
+            // Find the current registration of the user, and its interactions
+            $registration = $this->em->getRepository(Registration::class)->findOneBy([
+                'activity' => $activity,
+                'person' => $user,
+                'deletedate' => null,
+            ]);
+            if (null !== $registration && null !== $option = $registration->getOption()) {
+                $registrationData = [
+                    'data' => $registration,
+                    'engage' => $this->interactionForm('engage_single', $option),
+                    'disengage' => $this->interactionForm('disengage_single', $option),
+                ];
+            }
         }
 
         return $this->render('activity/show.html.twig', [
             'activity' => $activity,
             'options' => $optionData,
+            'registration' => $registrationData,
         ]);
     }
 
@@ -263,25 +254,14 @@ class ActivityController extends AbstractController
             ->getForm();
     }
 
-    private function engageForm(PriceOption $priceOption): FormInterface
+    /**
+     * @param 'engage_single'|'disengage_single' $field
+     */
+    private function interactionForm(string $field, PriceOption $priceOption): FormView
     {
-        $activity = $priceOption->getActivity();
-        assert(null !== $activity);
-
         $form = $this->createInteractionForm();
-        $form->get('engage_single')->setData($priceOption);
+        $form->get($field)->setData($priceOption);
 
-        return $form;
-    }
-
-    private function disengageForm(PriceOption $priceOption): FormInterface
-    {
-        $activity = $priceOption->getActivity();
-        assert(null !== $activity);
-
-        $form = $this->createInteractionForm();
-        $form->get('disengage_single')->setData($priceOption);
-
-        return $form;
+        return $form->createView();
     }
 }
